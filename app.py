@@ -58,6 +58,9 @@ PAGES = {
 <label>Return date<input type="date" name="date" value="{{ today }}"></label><button>Return</button></form></div>{% endblock %}""",
 "members.html": """{% extends 'base.html' %}{% block body %}<div class="card"><h2>Members</h2><div class="scroll"><table><tr><th>ID</th><th>Name</th><th>Email</th><th>On loan</th><th>Fine</th><th>Suggested next read</th></tr>
 {% for m,n,f,r in rows %}<tr><td>{{ m.id }}</td><td>{{ m.name }}</td><td>{{ m.email }}</td><td>{{ n }} of {{ limit }}</td><td>{{ f }} AED</td><td>{{ r.title if r else '-' }}</td></tr>{% endfor %}</table></div></div>
+<div class="card"><h2>Loan history</h2>{% if history %}<div class="scroll"><table><tr><th>Member</th><th>Book</th><th>Borrowed</th><th>Due</th><th>Returned</th><th>Status</th></tr>
+{% for l,m,b,status in history %}<tr><td>{{ m.name }} ({{ m.id }})</td><td>{{ b.title }}</td><td>{{ l.out }}</td><td>{{ l.due }}</td><td>{{ l.returned or 'Not yet returned' }}</td><td>{{ status }}</td></tr>{% endfor %}</table></div>
+{% else %}<p class="mut">No loans yet.</p>{% endif %}</div>
 <div class="card"><h2>Register a member</h2><form class="row" method="post"><label>Full name<input name="name"></label><label>Email<input name="email" type="email"></label><button>Register</button></form></div>{% endblock %}""",
 "console.html": """{% extends 'base.html' %}{% block body %}<div class="card"><h2>Command console</h2><p class="mut">Type HELP to see every command. Example: <code>FINE M1 + FINE M2</code></p>
 <pre>{{ log|join('\\n') }}</pre><form class="row" method="post"><label>Expression<input name="cmd" autocomplete="off" autofocus></label><button>Run</button></form></div>{% endblock %}"""}
@@ -125,7 +128,16 @@ def members():
         return redirect(url_for("members"))
     rows = [(m, len(lib.active(lambda l: l.member == m.id)), lib.fine(m.id), (lib.recommend(m.id) or [None])[0])
             for m in lib.members]
-    return render_template("members.html", rows=rows, limit=LIMIT)
+    today = date.today().isoformat()
+
+    def status(l):
+        if l.returned:
+            return "Returned late" if l.returned > l.due else "Returned on time"
+        return "Overdue" if l.due < today else "On loan"
+
+    history = [(l, lib.member(l.member), lib.book(l.book), status(l))
+               for l in sorted(lib.loans, key=lambda l: (l.member, l.out), reverse=False)]
+    return render_template("members.html", rows=rows, limit=LIMIT, history=history)
 
 
 @app.route("/console", methods=["GET", "POST"])

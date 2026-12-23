@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Smart Library System</title>
+<meta name="claude:search" content="A library management web app for students and librarians. Search and filter a book catalog, register members, see each member's borrow, due and return dates, borrow and return books with automatic due dates and late fines, get recommendations, and run commands in a built-in mini-language console. Looks like a calm catalog-card style dashboard with colored book spines.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600&family=Spectral:wght@500;700&display=swap">
+<style>
+:root{--bg:#eef2f1;--panel:#fff;--ink:#10252e;--mut:#5b6f76;--line:#d3dcda;--acc:#2f5d8a;--accink:#fff;--warn:#b45309;--bad:#b3261e;--ok:#1f7a4d;
+--sans:"Public Sans",system-ui,sans-serif;--serif:"Spectral",Georgia,serif;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1a1f;--panel:#16272e;--ink:#e6eef0;--mut:#93a8af;--line:#2a3f47;--acc:#7fb0e0;--accink:#0e1a1f;--warn:#f0a35a;--bad:#ff8a80;--ok:#6fd0a0;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1a1f;--panel:#16272e;--ink:#e6eef0;--mut:#93a8af;--line:#2a3f47;--acc:#7fb0e0;--accink:#0e1a1f;--warn:#f0a35a;--bad:#ff8a80;--ok:#6fd0a0;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--sans)}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 24px;padding:16px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+h1{font:700 24px var(--serif);margin:0}h2{font:700 20px var(--serif);margin:0 0 12px}
+nav{display:flex;gap:4px;flex-wrap:wrap}nav a{padding:8px 14px;border-radius:6px;color:var(--mut);text-decoration:none;font-weight:600}
+nav a.on{background:var(--acc);color:var(--accink)}nav a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+main{max-width:1000px;margin:0 auto;padding:20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.stat{background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--acc);border-radius:6px;padding:12px}
+.stat b{display:block;font:700 28px var(--serif)}.stat span{color:var(--mut);font-size:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:12px}
+label{display:flex;flex-direction:column;font-size:14px;color:var(--mut);gap:4px;flex:1;min-width:150px}
+input,select,button,textarea{font:inherit;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+button{background:var(--acc);color:var(--accink);border:0;font-weight:600;cursor:pointer}button.alt{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mut);font-weight:600;font-size:14px}
+td.sp{width:10px;padding:0}td.sp i{display:block;width:8px;height:34px;border-radius:2px}
+.msg{padding:10px 12px;border-radius:6px;margin:8px 0;border:1px solid}.msg.err{color:var(--bad);border-color:var(--bad)}.msg.ok{color:var(--ok);border-color:var(--ok)}
+.tag{font-size:13px;font-weight:600}.tag.ok{color:var(--ok)}.tag.bad{color:var(--bad)}.tag.warn{color:var(--warn)}
+#out{background:#0b161a;color:#d9ecef;border-radius:8px;padding:12px;height:300px;overflow:auto;font:14px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap}
+#out .in{color:#8fc4ff}#out .er{color:#ff9a90}.chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.chips button{padding:5px 10px;font-size:13px;font-family:ui-monospace,monospace}
+.empty{color:var(--mut);padding:12px 0}
+</style></head><body>
+<header><h1>Smart Library</h1><nav id="nav"></nav><button class="alt" id="reset" style="margin-left:auto">Reset demo data</button></header>
+<main id="app"></main>
+<script>
+"use strict";
+/* ===== Constants ===== */
+const DAY=864e5,LOAN_DAYS=14,LIMIT=3,RATE=1; // 1 AED per late day
+const CATS={Computing:"#2f5d8a",Science:"#1f7a4d",Fiction:"#b45309",History:"#8a3f6b",Business:"#6b6f1f"};
+const iso=d=>d.toISOString().slice(0,10),today=()=>iso(new Date());
+const addDays=(s,n)=>iso(new Date(new Date(s).getTime()+n*DAY));
+const diff=(a,b)=>Math.round((new Date(b)-new Date(a))/DAY);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const $=s=>document.querySelector(s);
+
+/* ===== OOP: entities and the Library service ===== */
+class Book{constructor(o){Object.assign(this,o)}}
+class Member{constructor(o){Object.assign(this,o)}}
+/* ===== Logic style: borrowing rules as declarative facts, all must hold ===== */
+const RULES=[
+ {msg:"Member not found",ok:(L,m,b)=>!!m},
+ {msg:"Book not found",ok:(L,m,b)=>!!b},
+ {msg:"No copies available right now",ok:(L,m,b)=>L.free(b)>0},
+ {msg:`Borrowing limit of ${LIMIT} books reached`,ok:(L,m,b)=>L.active(l=>l.m===m.id).length<LIMIT},
+ {msg:"Member has unpaid overdue fines",ok:(L,m,b)=>L.fine(m.id)===0},
+ {msg:"Member already has this title",ok:(L,m,b)=>!L.active(l=>l.m===m.id&&l.b===b.id).length}];
+class Library{
+ constructor(d){this.books=d.books.map(b=>new Book(b));this.members=d.members.map(m=>new Member(m));this.loans=d.loans}
+ data(){return{books:this.books,members:this.members,loans:this.loans}}
+ book(id){return this.books.find(b=>b.id===String(id).toUpperCase())}
+ member(id){return this.members.find(m=>m.id===String(id).toUpperCase())}
+ active(f=()=>true){return this.loans.filter(l=>!l.ret&&f(l))}
+ free(b){return b.copies-this.active(l=>l.b===b.id).length}
+ // Functional: pure reduce over loans
+ fine(mid,asOf=today()){return this.active(l=>l.m===mid).reduce((s,l)=>s+Math.max(0,diff(l.due,asOf))*RATE,0)}
+ problems(mid,bid){const m=this.member(mid),b=this.book(bid);
+  const first=RULES.find(r=>!r.ok(this,m,b));return first?first.msg:null}
+ borrow(mid,bid){const p=this.problems(mid,bid);if(p)throw new Error(p);
+  const l={m:String(mid).toUpperCase(),b:String(bid).toUpperCase(),out:today(),due:addDays(today(),LOAN_DAYS),ret:null};this.loans.push(l);return l}
+ giveBack(mid,bid,asOf=today()){const l=this.active(x=>x.m===String(mid).toUpperCase()&&x.b===String(bid).toUpperCase())[0];
+  if(!l)throw new Error("No active loan for that member and book");l.ret=asOf;return Math.max(0,diff(l.due,asOf))*RATE}
+ recommend(mid){const m=this.member(mid);if(!m)throw new Error("Member not found");
+  const seen=this.loans.filter(l=>l.m===m.id).map(l=>this.book(l.b));
+  const score=c=>seen.filter(b=>b.category===c).length;
+  return this.books.filter(b=>this.free(b)>0&&!seen.includes(b)).sort((a,b)=>score(b.category)-score(a.category)||a.title.localeCompare(b.title)).slice(0,3)}
+ search(q,cat="",onlyFree=false){q=q.trim().toLowerCase();
+  return this.books.filter(b=>(!q||(b.title+" "+b.author).toLowerCase().includes(q))&&(!cat||b.category===cat)&&(!onlyFree||this.free(b)>0))}
+ nextId(p,arr){return p+(Math.max(0,...arr.map(x=>+x.id.slice(1)))+1)}
+}
+function seed(){const t=today();return{
+ books:[["Introduction to Algorithms","Cormen et al.","Computing",2],["Structure and Interpretation of Computer Programs","Abelson, Sussman","Computing",1],["Clean Code","Robert C. Martin","Computing",3],["Programming Language Pragmatics","Michael Scott","Computing",2],["A Brief History of Time","Stephen Hawking","Science",2],["The Selfish Gene","Richard Dawkins","Science",1],["Cosmos","Carl Sagan","Science",2],["The Alchemist","Paulo Coelho","Fiction",3],["Dune","Frank Herbert","Fiction",1],["Sapiens","Yuval Noah Harari","History",2],["The Silk Roads","Peter Frankopan","History",1],["The Lean Startup","Eric Ries","Business",2]].map((r,i)=>({id:"B"+(i+1),title:r[0],author:r[1],category:r[2],copies:r[3]})),
+ members:[{id:"M1",name:"Aisha Rahman",email:"aisha@example.com"},{id:"M2",name:"Omar Khalid",email:"omar@example.com"},{id:"M3",name:"Priya Nair",email:"priya@example.com"}],
+ loans:[{m:"M1",b:"B1",out:addDays(t,-24),due:addDays(t,-10),ret:null},{m:"M2",b:"B8",out:addDays(t,-9),due:addDays(t,5),ret:null},{m:"M3",b:"B3",out:addDays(t,-40),due:addDays(t,-26),ret:addDays(t,-27)}]}}
+let lib;
+function load(){try{const d=JSON.parse(localStorage.getItem("smartlib1"));if(d&&d.books)return new Library(d)}catch(e){}return new Library(seed())}
+function save(){try{localStorage.setItem("smartlib1",JSON.stringify(lib.data()))}catch(e){}}
+lib=load();
+
+/* ===== Mini-interpreter: tokenizer -> command table -> evaluator ===== */
+const tokenize=s=>(s.match(/"[^"]*"|\S+/g)||[]).map(t=>t.replace(/^"|"$/g,""));
+const money=n=>n+" AED";
+const line=b=>`${b.id}  ${b.title} (${b.category}) - ${lib.free(b)}/${b.copies} free`;
+const CMDS={
+ HELP:{min:0,max:0,usage:"HELP",run:()=>["Commands:",...Object.values(CMDS).map(c=>"  "+c.usage),"Add numbers with +, e.g. FINE M1 + FINE M2"].join("\n")},
+ LIST:{min:0,max:1,usage:"LIST [category]",run:(c)=>{const r=lib.search("",c||"");if(c&&!CATS[c[0].toUpperCase()+c.slice(1).toLowerCase()]&&!r.length)throw new Error(`Unknown category "${c}"`);return lib.search("",c?c[0].toUpperCase()+c.slice(1).toLowerCase():"").map(line).join("\n")}},
+ SEARCH:{min:1,max:1,usage:'SEARCH "text"',run:q=>{const r=lib.search(q);if(!r.length)throw new Error(`No books match "${q}"`);return r.map(line).join("\n")}},
+ COUNT:{min:1,max:1,usage:"COUNT books|available|loans|overdue",run:w=>{w=w.toLowerCase();
+  const f={books:()=>lib.books.length,available:()=>lib.books.reduce((s,b)=>s+lib.free(b),0),loans:()=>lib.active().length,overdue:()=>lib.active(l=>l.due<today()).length}[w];
+  if(!f)throw new Error(`COUNT does not know "${w}"`);return f()}},
+ STATUS:{min:1,max:1,usage:"STATUS bookId",run:id=>{const b=lib.book(id);if(!b)throw new Error(`Book "${id}" not found`);
+  const ls=lib.active(l=>l.b===b.id);return line(b)+(ls.length?"\n"+ls.map(l=>`  on loan to ${l.m}, due ${l.due}`).join("\n"):"")}},
+ BORROW:{min:2,max:2,usage:"BORROW memberId bookId",run:(m,b)=>{const l=lib.borrow(m,b);save();return`${l.m} borrowed ${l.b}. Due ${l.due}`}},
+ RETURN:{min:2,max:2,usage:"RETURN memberId bookId",run:(m,b)=>{const f=lib.giveBack(m,b);save();return`Returned. Fine: ${money(f)}`}},
+ FINE:{min:1,max:1,usage:"FINE memberId",run:m=>{if(!lib.member(m))throw new Error(`Member "${m}" not found`);return lib.fine(m.toUpperCase())}},
+ RECOMMEND:{min:1,max:1,usage:"RECOMMEND memberId",run:m=>{const r=lib.recommend(m);return r.length?r.map(line).join("\n"):"Nothing to recommend yet"}}};
+function evalOne(s){const t=tokenize(s);if(!t.length)throw new Error("Empty expression");
+ const c=CMDS[t[0].toUpperCase()];if(!c)throw new Error(`Unknown command "${t[0]}". Type HELP`);
+ const a=t.slice(1);if(a.length<c.min||a.length>c.max)throw new Error(`Wrong number of arguments. Usage: ${c.usage}`);return c.run(...a)}
+function interpret(src){
+ const parts=src.split(/\s\+\s/);if(parts.length===1){const v=evalOne(src);return typeof v==="number"?String(v):v}
+ const nums=parts.map(p=>{const v=evalOne(p);if(typeof v!=="number")throw new Error(`"${p.trim()}" does not give a number, so it cannot be added`);return v});
+ return String(nums.reduce((a,b)=>a+b,0))}
+
+/* ===== UI ===== */
+const PAGES={dash:"Dashboard",catalog:"Catalog",desk:"Borrow & return",members:"Members",console:"Console"};
+const spine=b=>`<td class="sp"><i style="background:${CATS[b.category]||"#888"}"></i></td>`;
+const note=(id,t,k)=>{$("#"+id).innerHTML=`<div class="msg ${k}" role="${k==="err"?"alert":"status"}">${esc(t)}</div>`};
+const opts=(arr,f)=>arr.map(f).join("");
+function nav(p){$("#nav").innerHTML=Object.entries(PAGES).map(([k,v])=>`<a href="#${k}" class="${k===p?"on":""}">${v}</a>`).join("")}
+function route(){const p=PAGES[location.hash.slice(1)]?location.hash.slice(1):"dash";nav(p);({dash,catalog,desk,members,console:cons})[p]()}
+
+function dash(){const over=lib.active(l=>l.due<today());
+ const fines=lib.members.reduce((s,m)=>s+lib.fine(m.id),0);
+ $("#app").innerHTML=`<h2>Today at the library</h2><div class="stats">
+ <div class="stat"><b>${lib.books.length}</b><span>Titles</span></div>
+ <div class="stat"><b>${lib.books.reduce((s,b)=>s+lib.free(b),0)}</b><span>Copies on the shelf</span></div>
+ <div class="stat"><b>${lib.active().length}</b><span>Books on loan</span></div>
+ <div class="stat" style="border-left-color:var(--bad)"><b>${money(fines)}</b><span>Fines owed</span></div></div>
+ <div class="card"><h2>Overdue books</h2>${over.length?`<div class="scroll"><table><tr><th>Book</th><th>Member</th><th>Due</th><th>Fine</th></tr>${opts(over,l=>`<tr><td>${esc(lib.book(l.b).title)}</td><td>${esc(lib.member(l.m).name)}</td><td>${l.due}</td><td><span class="tag bad">${money(diff(l.due,today())*RATE)}</span></td></tr>`)}</table></div>`:`<div class="empty">Nothing is overdue.</div>`}</div>
+ <div class="card"><h2>Loan rules</h2><p style="margin:0;color:var(--mut)">Loans last ${LOAN_DAYS} days. Members can hold up to ${LIMIT} books. Late returns cost ${RATE} AED per day, and members with unpaid fines cannot borrow until they return the overdue books.</p></div>`}
+
+function catalog(){
+ $("#app").innerHTML=`<div class="card"><h2>Find a book</h2><div class="row">
+ <label>Title or author<input id="q" placeholder="e.g. algorithms"></label>
+ <label>Category<select id="cat"><option value="">All</option>${Object.keys(CATS).map(c=>`<option>${c}</option>`).join("")}</select></label>
+ <label style="flex:0;min-width:140px">Availability<select id="av"><option value="">Any</option><option value="1">Available now</option></select></label></div>
+ <div class="scroll" id="tbl"></div></div>
+ <div class="card"><h2>Add a book</h2><div class="row">
+ <label>Title<input id="nt"></label><label>Author<input id="na"></label>
+ <label>Category<select id="nc">${Object.keys(CATS).map(c=>`<option>${c}</option>`).join("")}</select></label>
+ <label style="flex:0;min-width:90px">Copies<input id="nn" type="number" min="1" value="1"></label>
+ <button id="addb">Add book</button></div><div id="m1"></div></div>`;
+ const draw=()=>{const r=lib.search($("#q").value,$("#cat").value,$("#av").value==="1");
+  $("#tbl").innerHTML=r.length?`<table><tr><th></th><th>ID</th><th>Title</th><th>Author</th><th>Category</th><th>Free</th></tr>${opts(r,b=>`<tr>${spine(b)}<td>${b.id}</td><td>${esc(b.title)}</td><td>${esc(b.author)}</td><td>${b.category}</td><td><span class="tag ${lib.free(b)?"ok":"bad"}">${lib.free(b)} of ${b.copies}</span></td></tr>`)}</table>`:`<div class="empty">No books match. Try a shorter search or clear the filters.</div>`};
+ ["q","cat","av"].forEach(i=>$("#"+i).addEventListener("input",draw));draw();
+ $("#addb").onclick=()=>{const t=$("#nt").value.trim(),a=$("#na").value.trim(),n=parseInt($("#nn").value,10);
+  if(!t||!a)return note("m1","Enter both a title and an author.","err");
+  if(!(n>=1))return note("m1","Copies must be a whole number of 1 or more.","err");
+  if(lib.books.some(b=>b.title.toLowerCase()===t.toLowerCase()))return note("m1","That title is already in the catalog.","err");
+  lib.books.push(new Book({id:lib.nextId("B",lib.books),title:t,author:a,category:$("#nc").value,copies:n}));save();catalog();note("m1",`Added "${t}".`,"ok")}}
+
+function desk(){
+ $("#app").innerHTML=`<div class="card"><h2>Borrow a book</h2><div class="row">
+ <label>Member<select id="bm">${opts(lib.members,m=>`<option value="${m.id}">${esc(m.name)} (${m.id})</option>`)}</select></label>
+ <label>Book<select id="bb">${opts(lib.books,b=>`<option value="${b.id}">${esc(b.title)} - ${lib.free(b)} free</option>`)}</select></label>
+ <button id="go">Borrow</button></div><div id="m1"></div></div>
+ <div class="card"><h2>Return a book</h2><div class="row">
+ <label>Active loan<select id="rl">${opts(lib.active(),(l,i)=>`<option value="${l.m}|${l.b}">${esc(lib.member(l.m).name)}: ${esc(lib.book(l.b).title)}</option>`)||"<option value=''>No active loans</option>"}</select></label>
+ <label style="flex:0;min-width:160px">Return date<input id="rd" type="date" value="${today()}"></label><button id="rt">Return</button></div><div id="m2"></div></div>`;
+ $("#go").onclick=()=>{try{const l=lib.borrow($("#bm").value,$("#bb").value);save();desk();note("m1",`Borrowed. Due back ${l.due}.`,"ok")}catch(e){note("m1",e.message,"err")}};
+ $("#rt").onclick=()=>{const v=$("#rl").value;if(!v)return note("m2","There are no active loans to return.","err");
+  const d=$("#rd").value;if(!d)return note("m2","Choose a return date.","err");const[m,b]=v.split("|");
+  try{const f=lib.giveBack(m,b,d);save();desk();note("m2",f?`Returned late. Fine: ${money(f)}.`:"Returned on time. No fine.",f?"err":"ok")}catch(e){note("m2",e.message,"err")}}}
+
+function members(){
+ $("#app").innerHTML=`<div class="card"><h2>Members</h2><div class="scroll"><table><tr><th>ID</th><th>Name</th><th>Email</th><th>On loan</th><th>Fine</th><th>Suggested next read</th></tr>
+ ${opts(lib.members,m=>{const f=lib.fine(m.id),r=lib.recommend(m.id)[0];return`<tr><td>${m.id}</td><td>${esc(m.name)}</td><td>${esc(m.email)}</td><td>${lib.active(l=>l.m===m.id).length} of ${LIMIT}</td><td><span class="tag ${f?"bad":"ok"}">${money(f)}</span></td><td>${r?esc(r.title):"-"}</td></tr>`})}</table></div></div>
+ <div class="card"><h2>Loan history</h2>${lib.loans.length?`<div class="scroll"><table><tr><th>Member</th><th>Book</th><th>Borrowed</th><th>Due</th><th>Returned</th><th>Status</th></tr>${opts([...lib.loans].sort((a,b)=>a.m.localeCompare(b.m)||a.out.localeCompare(b.out)),l=>{const st=l.ret?(l.ret>l.due?"Returned late":"Returned on time"):(l.due<today()?"Overdue":"On loan");return`<tr><td>${esc(lib.member(l.m).name)} (${l.m})</td><td>${esc(lib.book(l.b).title)}</td><td>${l.out}</td><td>${l.due}</td><td>${l.ret||"Not yet returned"}</td><td><span class="tag ${st==="Overdue"||st==="Returned late"?"bad":st==="On loan"?"warn":"ok"}">${st}</span></td></tr>`})}</table></div>`:`<div class="empty">No loans yet.</div>`}</div>
+ <div class="card"><h2>Register a member</h2><div class="row"><label>Full name<input id="mn"></label><label>Email<input id="me" type="email"></label><button id="am">Register</button></div><div id="m1"></div></div>`;
+ $("#am").onclick=()=>{const n=$("#mn").value.trim(),e=$("#me").value.trim();
+  if(n.length<2)return note("m1","Enter the member's full name.","err");
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))return note("m1","Enter a valid email such as name@example.com.","err");
+  if(lib.members.some(m=>m.email.toLowerCase()===e.toLowerCase()))return note("m1","A member with that email already exists.","err");
+  const id=lib.nextId("M",lib.members);lib.members.push(new Member({id,name:n,email:e}));save();members();note("m1",`Registered ${n} as ${id}.`,"ok")}}
+
+function cons(){
+ $("#app").innerHTML=`<div class="card"><h2>Command console</h2><p style="color:var(--mut);margin-top:0">A small language for the library. Type HELP to see every command.</p>
+ <div id="out" aria-live="polite"></div><div class="chips">${['HELP','SEARCH "clean"','COUNT overdue','FINE M1','RECOMMEND M1','BORROW M2 B3','FINE M1 + FINE M2'].map(c=>`<button class="alt" data-c='${c}'>${esc(c)}</button>`).join("")}</div>
+ <div class="row"><label>Expression<input id="cmd" autocomplete="off" placeholder='BORROW M2 B3'></label><button id="run">Run</button></div></div>`;
+ const out=$("#out"),add=(t,c)=>{const d=document.createElement("div");d.className=c;d.textContent=t;out.appendChild(d);out.scrollTop=out.scrollHeight};
+ add("Smart Library console. Type HELP.","");
+ const run=s=>{s=s.trim();if(!s)return add("Enter an expression first.","er");add("> "+s,"in");try{add(interpret(s),"")}catch(e){add("Error: "+e.message,"er")}};
+ $("#run").onclick=()=>{run($("#cmd").value);$("#cmd").value=""};
+ $("#cmd").addEventListener("keydown",e=>{if(e.key==="Enter")$("#run").click()});
+ document.querySelectorAll(".chips button").forEach(b=>b.onclick=()=>run(b.dataset.c))}
+
+$("#reset").onclick=()=>{lib=new Library(seed());save();route()};
+addEventListener("hashchange",route);route();
+</script></body></html>
